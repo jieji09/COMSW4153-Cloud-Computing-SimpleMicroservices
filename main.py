@@ -15,6 +15,9 @@ from models.person import PersonCreate, PersonRead, PersonUpdate
 from models.address import AddressCreate, AddressRead, AddressUpdate
 from models.health import Health
 
+from models.owner import OwnerCreate, OwnerRead, OwnerUpdate
+from models.pet import PetCreate, PetRead, PetUpdate
+
 port = int(os.environ.get("FASTAPIPORT", 8000))
 
 # -----------------------------------------------------------------------------
@@ -22,6 +25,9 @@ port = int(os.environ.get("FASTAPIPORT", 8000))
 # -----------------------------------------------------------------------------
 persons: Dict[UUID, PersonRead] = {}
 addresses: Dict[UUID, AddressRead] = {}
+owners: Dict[UUID, OwnerRead] = {}
+pets: Dict[UUID, PetRead] = {}
+
 
 app = FastAPI(
     title="Person/Address API",
@@ -158,6 +164,92 @@ def update_person(person_id: UUID, update: PersonUpdate):
     stored.update(update.model_dump(exclude_unset=True))
     persons[person_id] = PersonRead(**stored)
     return persons[person_id]
+
+
+# ---------- Owner endpoints ----------
+@app.post("/owners", response_model=OwnerRead, status_code=201, tags=["Owners"])
+def create_owner(payload: OwnerCreate):
+    o = OwnerRead(**payload.model_dump())
+    owners[o.id] = o
+    return o
+
+@app.get("/owners", response_model=List[OwnerRead], tags=["Owners"])
+def list_owners(name: Optional[str] = Query(None), email: Optional[str] = Query(None)):
+    res = list(owners.values())
+    if name is not None:
+        res = [x for x in res if x.name == name]
+    if email is not None:
+        res = [x for x in res if x.email == email]
+    return res
+
+@app.get("/owners/{owner_id}", response_model=OwnerRead, tags=["Owners"])
+def get_owner(owner_id: UUID):
+    if owner_id not in owners:
+        raise HTTPException(status_code=404, detail="Owner not found")
+    return owners[owner_id]
+
+@app.put("/owners/{owner_id}", response_model=OwnerRead, tags=["Owners"])
+def replace_owner(owner_id: UUID, payload: OwnerCreate):
+    if owner_id not in owners:
+        raise HTTPException(status_code=404, detail="Owner not found")
+    obj = OwnerRead(**{**payload.model_dump(), "id": owner_id})
+    obj.updated_at = datetime.utcnow()
+    owners[owner_id] = obj
+    return obj
+
+@app.delete("/owners/{owner_id}", status_code=204, tags=["Owners"])
+def delete_owner(owner_id: UUID):
+    if owner_id not in owners:
+        raise HTTPException(status_code=404, detail="Owner not found")
+    # 级联删除该 owner 的 pets（可选但合理）
+    pet_ids = [pid for pid, p in pets.items() if p.owner_id == owner_id]
+    for pid in pet_ids:
+        del pets[pid]
+    del owners[owner_id]
+    return None
+
+# ---------- Pet endpoints ----------
+@app.post("/pets", response_model=PetRead, status_code=201, tags=["Pets"])
+def create_pet(payload: PetCreate):
+    if payload.owner_id not in owners:
+        raise HTTPException(status_code=400, detail="Owner does not exist")
+    p = PetRead(**payload.model_dump())
+    pets[p.id] = p
+    return p
+
+@app.get("/pets", response_model=List[PetRead], tags=["Pets"])
+def list_pets(owner_id: Optional[UUID] = Query(None), species: Optional[str] = Query(None)):
+    res = list(pets.values())
+    if owner_id is not None:
+        res = [x for x in res if x.owner_id == owner_id]
+    if species is not None:
+        res = [x for x in res if x.species == species]
+    return res
+
+@app.get("/pets/{pet_id}", response_model=PetRead, tags=["Pets"])
+def get_pet(pet_id: UUID):
+    if pet_id not in pets:
+        raise HTTPException(status_code=404, detail="Pet not found")
+    return pets[pet_id]
+
+@app.put("/pets/{pet_id}", response_model=PetRead, tags=["Pets"])
+def replace_pet(pet_id: UUID, payload: PetCreate):
+    if pet_id not in pets:
+        raise HTTPException(status_code=404, detail="Pet not found")
+    if payload.owner_id not in owners:
+        raise HTTPException(status_code=400, detail="Owner does not exist")
+    obj = PetRead(**{**payload.model_dump(), "id": pet_id})
+    obj.updated_at = datetime.utcnow()
+    pets[pet_id] = obj
+    return obj
+
+@app.delete("/pets/{pet_id}", status_code=204, tags=["Pets"])
+def delete_pet(pet_id: UUID):
+    if pet_id not in pets:
+        raise HTTPException(status_code=404, detail="Pet not found")
+    del pets[pet_id]
+    return None
+
 
 # -----------------------------------------------------------------------------
 # Root
